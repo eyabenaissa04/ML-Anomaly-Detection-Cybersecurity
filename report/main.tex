@@ -1,0 +1,458 @@
+\documentclass[11pt,a4paper]{report}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[french]{babel}
+\usepackage{lmodern}
+\usepackage[a4paper,margin=2.45cm,headheight=14pt]{geometry}
+\usepackage{graphicx,grffile,float,booktabs,array,longtable,tabularx,multirow}
+\usepackage{amsmath,amssymb,siunitx}
+\usepackage{xcolor,hyperref,fancyhdr,enumitem,caption,subcaption,listings}
+\usepackage{microtype}
+\hypersetup{colorlinks=true,linkcolor=black,urlcolor=blue!50!black,citecolor=black,pdftitle={Sujet 6 - Détection d'anomalies sans étiquettes},pdfauthor={Eya Ben Aissa et Saif Eddine Harbaoui}}
+\definecolor{codebg}{rgb}{0.965,0.965,0.965}
+\lstset{language=Python,basicstyle=\ttfamily\footnotesize,breaklines=true,showstringspaces=false,frame=single,rulecolor=\color{black!35},backgroundcolor=\color{codebg},columns=fullflexible,keepspaces=true}
+\setlist[itemize]{leftmargin=*,itemsep=2pt}
+\pagestyle{fancy}\fancyhf{}\fancyhead[L]{Sujet 6 -- Détection d'anomalies réseau}\fancyhead[R]{TEK-UP}\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\captionsetup{font=small,labelfont=bf}
+\begin{document}
+
+\begin{titlepage}
+\centering
+
+% Logo de TEK-UP
+\vspace*{0.5cm}
+\includegraphics[width=5cm]{figures/tek-removebg-preview.png}
+
+\vspace{0.8cm}
+
+{\Large\bfseries
+École Supérieure Privée des Technologies et de l'Ingénierie
+\par}
+
+\vspace{1.5cm}
+
+{\large
+Rapport de projet
+\par}
+
+\vspace{0.3cm}
+
+{\Large\bfseries
+Machine Learning pour la cybersécurité
+\par}
+
+\vspace{1cm}
+
+\rule{\textwidth}{0.8pt}
+
+\vspace{0.6cm}
+
+{\Huge\bfseries Sujet 6\par}
+
+\vspace{0.5cm}
+
+{\LARGE\bfseries
+Détection d'anomalies sans étiquettes
+\par}
+
+\vspace{0.6cm}
+
+\rule{\textwidth}{0.8pt}
+
+\vspace{1cm}
+
+{\large
+Étude comparative sur CIC-IDS2017
+\par}
+
+\vspace{0.3cm}
+
+{\large
+Score Z, Isolation Forest, One-Class SVM et DBSCAN
+\par}
+
+\vfill
+
+\begin{tabular}{rl}
+\textbf{Réalisé par :}
+    & Eya Ben Aissa \\[0.2cm]
+    & Saif Eddine Harbaoui \\[0.4cm]
+
+\textbf{Établissement :}
+    & TEK-UP \\[0.2cm]
+
+\textbf{Spécialité :}
+    & Cybersécurité / SSIR \\[0.2cm]
+
+\textbf{Année universitaire :}
+    & 2026--2027 \\[0.2cm]
+
+\textbf{Date du rapport :}
+    & 26 novembre 2026 \\
+\end{tabular}
+
+\vspace{1.5cm}
+
+\end{titlepage}
+
+\pagenumbering{roman}
+\chapter*{Résumé}\addcontentsline{toc}{chapter}{Résumé}
+Ce travail étudie la détection d'anomalies dans des flux réseau lorsque l'apprentissage ne dispose que d'observations normales. À partir de CIC-IDS2017 en version Parquet, quatre méthodes sont comparées : une référence statistique par Score Z, Isolation Forest, One-Class SVM et DBSCAN avec adaptation aux nouveaux flux. Le trafic normal du lundi fournit les ensembles d'entraînement et de calibration ; les jours mardi à jeudi servent au réglage et à la validation ; le vendredi est réservé au test final. Les seuils sont fixés au quantile 99\,\% des scores sur le trafic normal de calibration. Sur un échantillon final de 30\,000 flux (6\,412 attaques), One-Class SVM atteint un F1 de 65,75\,\%, tandis que Score Z présente la meilleure Average Precision, égale à 0,621. Les analyses par famille révèlent que la détection reste faible pour les attaques Bot et PortScan. Les limites, les fausses alertes, les coûts de calcul et la sensibilité à une contamination d'entraînement sont discutés.
+
+\noindent\textbf{Mots-clés :} cybersécurité, détection d'anomalies, apprentissage non supervisé, CIC-IDS2017, calibration, Isolation Forest, One-Class SVM, DBSCAN.
+\tableofcontents\listoffigures\listoftables
+\clearpage\pagenumbering{arabic}
+\chapter{Introduction générale}
+\section{Contexte}
+Dans un réseau d'entreprise, les systèmes de supervision collectent un nombre important de flux. Les attaques connues peuvent être recherchées à l'aide de signatures, mais celles-ci ne couvrent pas nécessairement des comportements atypiques ou de nouvelles variantes. L'apprentissage d'un profil normal, puis le signalement de ce qui s'en éloigne, constitue une approche complémentaire utile pour l'analyse de sécurité.
+\section{Problématique et objectifs}
+La problématique retenue est la suivante : \emph{dans quelle mesure des modèles entraînés exclusivement sur le trafic normal peuvent-ils repérer des flux malveillants absents de leur apprentissage, sans saturer les analystes par de fausses alertes ?}
+
+Les objectifs sont de mettre en place un découpage sans fuite apparente de doublons exacts, comparer une baseline statistique à trois algorithmes, calibrer les seuils sans les étiquettes du test, étudier les performances par famille d'attaques, quantifier la charge d'alertes et tester la contamination de l'entraînement.
+\section{Périmètre et contributions}
+Le projet est réalisé sur des données publiques dans un notebook Python/scikit-learn sur Kaggle. Les modèles ne sont pas déployés en production. L'étude porte sur la détection binaire \emph{normal/anormal} ; elle ne prétend pas identifier automatiquement la technique exacte d'un attaquant ni garantir la détection de toutes les attaques zero-day.
+
+\chapter{Données et protocole expérimental}
+\section{Dataset CIC-IDS2017}
+La version utilisée est \texttt{CIC-IDS2017 Parquet no-metadata}, publiée sur Kaggle par \texttt{dhoogla}. Elle comprend huit fichiers répartis entre le lundi (trafic légitime), le mardi (brute force), le mercredi (DoS), le jeudi (infiltration et attaques web) et le vendredi (DDoS, Botnet, PortScan). La référence complète figure en fin de rapport.
+\section{Découpage des données}
+\begin{table}[H]\centering\caption{Ensembles du protocole et effectifs avant échantillonnage d'évaluation}\label{tab:splits}
+\begin{tabular}{llr}\toprule Ensemble & Origine & Flux\\\midrule
+Entraînement normal & Lundi & 367\,064\\
+Calibration normale & Lundi & 91\,767\\
+Validation initiale & Mardi--jeudi & 392\,660\\
+Test initial & Vendredi & 285\,251\\\bottomrule
+\end{tabular}\end{table}
+Un ensemble de 20\,000 flux est utilisé pour le réglage des hyperparamètres, puis un autre de 30\,000 flux pour la validation de contrôle. Le test final comporte 30\,000 flux extraits du vendredi, identiques pour tous les modèles. La calibration des scores des détecteurs comparés porte sur 25\,000 observations normales. Les sous-échantillons servent à limiter le coût CPU tout en conservant un protocole comparable en phase d'évaluation.
+\section{Prétraitement et prévention des fuites}
+Les noms de colonnes et les étiquettes sont harmonisés ; les valeurs infinies et manquantes sont traitées par exclusion des lignes concernées ; les doublons exacts sur les caractéristiques retenues sont écartés. Les colonnes identifiantes (notamment adresses IP, ports, horodatages ou identifiant de flux) sont exclues. Les statistiques apprises et le \texttt{StandardScaler} sont ajustés sur le trafic normal d'entraînement, et réutilisés sans \texttt{fit} sur les observations de validation ou de test. Des empreintes de lignes permettent d'éviter les répétitions exactes entre ensembles dans l'espace des caractéristiques retenues.
+
+Le vecteur utilisé comporte 67 caractéristiques selon la liste du résumé d'exécution. Des valeurs potentiellement peu plausibles subsistent dans les caractéristiques numériques (par exemple une durée négative pour certains flux ou des longueurs d'en-tête extrêmes) ; l'analyse doit donc être interprétée avec prudence. La vérification de doublons exacts ne suffit pas à exclure toute dépendance entre connexions d'une même campagne.
+\section{Analyse exploratoire}
+Les caractéristiques de durée, débit et tailles de paquets présentent des amplitudes très hétérogènes. Les graphiques ci-dessous rendent visibles cette distribution ainsi que les dépendances entre variables. Une corrélation forte ne prouve pas une relation causale : elle peut simplement résulter de caractéristiques calculées à partir des mêmes compteurs réseau.
+
+\begin{figure}[p]\centering
+\noindent\small Cette figure présente les distributions de plusieurs caractéristiques du trafic normal utilisées pour observer les amplitudes et les valeurs atypiques avant apprentissage.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.45\textheight,keepaspectratio]{figures/sujet6_eda_distributions_normales.png}
+\caption{Distribution de plusieurs caractéristiques du trafic normal d’entraînement.}\label{fig:eda-dist}
+\end{figure}
+
+\begin{figure}[p]\centering
+\noindent\small Cette matrice présente les corrélations entre les caractéristiques sélectionnées et permet de repérer les variables fortement liées.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.43\textheight,keepaspectratio]{figures/sujet6_eda_correlations_train.png}
+\caption{Corrélations observées entre les variables étudiées sur le trafic normal.}\label{fig:eda-corr}
+\end{figure}
+
+\section{Transformation numérique}
+Pour les modèles utilisant les distances, une transformation logarithmique signée est appliquée :
+\begin{equation}g(x)=\operatorname{sign}(x)\log(1+|x|).\end{equation}
+Elle est suivie d'une standardisation à partir des statistiques de l'entraînement normal. La transformation réduit l'influence des grands ordres de grandeur sans supprimer toutes les difficultés liées à la dimension ou aux variables corrélées.
+
+\begin{figure}[p]\centering
+\noindent\small Cette figure compare les valeurs avant et après les transformations numériques, afin de visualiser leur effet sur les échelles des caractéristiques.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.42\textheight,keepaspectratio]{figures/sujet6_pretraitement_comparaison.png}
+\caption{Comparaison de la représentation des caractéristiques avant et après les transformations numériques.}\label{fig:pretraitement}
+\end{figure}
+
+\chapter{Méthodes étudiées}
+\section{Baseline statistique : Score Z}
+Pour chaque variable $j$, la moyenne $\mu_j$ et l'écart-type $\sigma_j$ sont estimés exclusivement sur l'entraînement normal. Le score d'un flux $x$ est :
+\begin{equation}S_Z(x)=\max_j\left|\frac{x_j-\mu_j}{\sigma_j}\right|.\end{equation}
+Les caractéristiques d'écart-type nul ou quasi nul sont éliminées. Cette méthode est simple, rapide et interprétable, mais le maximum des écarts univariés peut ignorer des combinaisons suspectes de variables individuellement plausibles.
+\section{Isolation Forest}
+Isolation Forest construit des arbres dont les séparations sont tirées aléatoirement. Les observations qui nécessitent peu de séparations pour être isolées ont tendance à obtenir des scores plus atypiques. Le score utilisé est l'opposé de \texttt{score\_samples}, de sorte qu'une grande valeur signale une anomalie. La configuration retenue après validation comprend 120 arbres et au plus 1\,024 échantillons par arbre ; l'ajustement du modèle final utilise 80\,000 flux normaux.
+\section{One-Class SVM}
+One-Class SVM apprend une frontière représentant une région de fonctionnement normal. Le noyau RBF permet une séparation non linéaire :
+\begin{equation}K(x,x')=\exp\left(-\gamma\|x-x'\|^2\right).\end{equation}
+La configuration retenue est \texttt{nu=0.02, gamma=scale}, avec 12\,000 flux normaux. Le score d'anomalie correspond à l'opposé de \texttt{decision\_function}. L'algorithme peut demander davantage de temps et de mémoire lorsque les volumes augmentent.
+\section{DBSCAN et prédiction des nouveaux flux}
+DBSCAN identifie des régions denses à partir d'un rayon $\varepsilon$ et d'un nombre minimal de voisins. Contrairement aux trois autres approches utilisées, il ne fournit pas nativement une méthode \texttt{predict} pour classer une nouvelle observation. Le protocole retient donc, après ajustement de DBSCAN sur les flux normaux, les points cœur $C$ puis définit :
+\begin{equation}S_D(x)=\min_{c\in C}\|x-c\|_2.\end{equation}
+Le score est la distance au point cœur le plus proche. Cette adaptation doit être distinguée de l'algorithme de clustering lui-même. Les paramètres retenus sont \texttt{min\_samples=10} et un rayon $\varepsilon$ fondé sur le quantile 0,98 de la distance au dixième voisin. Le rayon obtenu est 5,2128 et l'ajustement sur 6\,000 flux normaux fait apparaître neuf clusters, 5\,880 points cœur et environ 0,97\,\% de bruit.
+
+\begin{figure}[p]\centering
+\noindent\small Ce diagnostic montre les distances aux voisins et les informations de densité utilisées pour choisir le rayon de voisinage de DBSCAN.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.46\textheight,keepaspectratio]{figures/sujet6_dbscan_diagnostics.png}
+\caption{Diagnostic du rayon de voisinage et de la densité lors de la construction du modèle DBSCAN.}\label{fig:dbscan}
+\end{figure}
+
+\section{Calibration non supervisée des seuils}
+Un score d'anomalie n'est pas une probabilité d'attaque. Pour chaque modèle, le seuil final est défini par le percentile 99\,\% des scores des flux \emph{normaux} de calibration :
+\begin{equation}t_m=Q_{0,99}\big(S_m(X_{\mathrm{cal}})\big),\qquad
+\hat y=\mathbb{1}[S_m(x)>t_m].\end{equation}
+Le seuil ne dépend donc pas des étiquettes du test. Les valeurs numériques diffèrent entre modèles car les scores ne sont pas exprimés dans les mêmes unités.
+\begin{table}[H]\centering\caption{Seuils retenus et taux d'alerte sur calibration normale}\label{tab:cal}\begin{tabular}{lrr}\toprule Modèle & Seuil & FPR calibration (\%)\\\midrule
+Score Z & 11,0459 & 0,88 \\
+Isolation Forest & 0,5818 & 1,00 \\
+One-Class SVM & 0,4406 & 1,00 \\
+DBSCAN & 5,1876 & 1,00 \\
+\bottomrule\end{tabular}\end{table}
+La calibration au quantile 99\,\% vise environ 1\,\% de dépassements sur l'échantillon normal de calibration, avec des écarts possibles selon les égalités de score. Cela ne constitue pas une garantie d'un taux de fausses alertes de 1\,\% sur un autre jour.
+
+\begin{figure}[p]\centering
+\noindent\small Ces distributions montrent les scores calculés sur le trafic normal de calibration et la position du seuil retenu pour chaque méthode.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.44\textheight,keepaspectratio]{figures/sujet6_calibration_distributions.png}
+\caption{Distribution des scores de calibration normale et position du seuil de chaque méthode.}\label{fig:calibration}
+\end{figure}
+
+\section{Recherche d'hyperparamètres}
+Neuf configurations ont été évaluées sur l'ensemble de réglage de 20\,000 flux. La sélection a retenu les configurations les plus favorables au F1 sur cet ensemble, après seuil calibré indépendamment sur le trafic normal. Les évaluations du test du vendredi ne participent pas à ces choix.
+\begin{table}[H]\centering\small\caption{Configurations évaluées sur l'ensemble de réglage}\label{tab:tuning}\begin{tabular}{p{2.5cm}p{7.1cm}rr}\toprule Modèle & Paramètres & F1 (\%) & AP\\\midrule
+Isolation Forest & {"max\_samples": 1024, "n\_estimators": 120} & 38,85 & 0,695 \\
+Isolation Forest & {"max\_samples": 2048, "n\_estimators": 160} & 16,47 & 0,698 \\
+Isolation Forest & {"max\_samples": 2048, "n\_estimators": 200} & 22,02 & 0,710 \\
+One-Class SVM & {"gamma": "scale", "nu": 0.02} & 81,98 & 0,828 \\
+One-Class SVM & {"gamma": "scale", "nu": 0.05} & 55,60 & 0,793 \\
+One-Class SVM & {"gamma": "scale", "nu": 0.1} & 44,60 & 0,766 \\
+DBSCAN & {"eps\_quantile": 0.95, "min\_samples": 5} & 53,28 & 0,835 \\
+DBSCAN & {"eps\_quantile": 0.95, "min\_samples": 10} & 50,20 & 0,816 \\
+DBSCAN & {"eps\_quantile": 0.98, "min\_samples": 10} & 57,92 & 0,846 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[p]\centering
+\noindent\small Cette comparaison présente les performances des configurations évaluées pendant le réglage des hyperparamètres sur l’ensemble de validation dédié.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.42\textheight,keepaspectratio]{figures/sujet6_tuning_comparaison.png}
+\caption{Comparaison graphique des configurations pendant le réglage des hyperparamètres.}\label{fig:tuning}
+\end{figure}
+
+\chapter{Évaluation et analyse des résultats}
+\section{Métriques}
+La matrice de confusion distingue vrais positifs (TP), faux positifs (FP), vrais négatifs (TN) et faux négatifs (FN). On calcule :
+\begin{align}
+\mathrm{Précision}&=\frac{TP}{TP+FP},\\
+\mathrm{Rappel}&=\frac{TP}{TP+FN},\\
+F_1&=2\,\frac{\mathrm{Précision}\cdot\mathrm{Rappel}}{\mathrm{Précision}+\mathrm{Rappel}}.
+\end{align}
+L'Average Precision (AP) résume la courbe précision--rappel construite en faisant varier le seuil. Pour notre test final, la proportion d'attaques est de $6412/30000=21,37\,\%$ ; ce niveau est une référence utile pour interpréter l'AP, sans le confondre avec une performance d'un classifieur exploitant les variables.
+\section{Validation de contrôle}
+L'ensemble de réglage comporte 4\,296 attaques sur 20\,000 flux (21,48\,\%), contre 361 attaques sur 30\,000 flux (1,20\,\%) dans la validation de contrôle. Cet écart de composition explique qu'une performance élevée sur le réglage puisse coexister avec une faible précision et un F1 sensiblement réduit sur le contrôle. Il ne faut pas interpréter ces valeurs comme des résultats de test final.
+\begin{table}[H]\centering\caption{Performances sur la validation de contrôle}\label{tab:validation}\begin{tabular}{lrrrr}\toprule Modèle & Précision (\%) & Rappel (\%) & F1 (\%) & AP\\\midrule
+Score Z & 19,77 & 28,25 & 23,26 & 0,117 \\
+Isolation Forest & 6,68 & 12,47 & 8,70 & 0,046 \\
+One-Class SVM & 20,95 & 29,36 & 24,45 & 0,170 \\
+DBSCAN & 1,74 & 1,66 & 1,70 & 0,059 \\
+\bottomrule\end{tabular}\end{table}
+
+\begin{figure}[p]\centering
+\noindent\small Cette figure montre comment le choix du quantile de calibration influence le rappel et le taux de fausses alertes.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.45\textheight,keepaspectratio]{figures/sujet6_compromis_seuils.png}
+\caption{Sensibilité du rappel et du taux de fausses alertes aux quantiles de calibration.}\label{fig:seuils}
+\end{figure}
+
+\begin{figure}[p]\centering
+\noindent\small Ce graphique représente la charge d’alertes et les fausses alertes obtenues sur la validation de contrôle, utiles pour apprécier l’impact sur un SOC.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.43\textheight,keepaspectratio]{figures/sujet6_soc_alertes_validation.png}
+\caption{Nombre d’alertes et charge potentielle lors de la validation de contrôle.}\label{fig:alertesval}
+\end{figure}
+
+\section{Résultats définitifs sur le vendredi}
+Le test final porte sur les mêmes 30\,000 flux pour les quatre méthodes, dont 23\,588 flux \emph{Benign} et 6\,412 attaques. Aucun réglage des hyperparamètres ou des seuils n'a été réalisé sur ces étiquettes de test.
+\begin{table}[H]\centering\small\caption{Comparaison des modèles sur le test final}\label{tab:test}\begin{tabular}{lrrrrrr}\toprule Modèle & Préc. (\%) & Rappel (\%) & F1 (\%) & AP & FP & FN\\\midrule
+Score Z & 74,80 & 54,96 & 63,36 & 0,621 & 1187 & 2888 \\
+Isolation Forest & 51,38 & 28,42 & 36,59 & 0,498 & 1724 & 4590 \\
+One-Class SVM & 70,34 & 61,73 & 65,75 & 0,493 & 1669 & 2454 \\
+DBSCAN & 29,79 & 9,50 & 14,40 & 0,578 & 1435 & 5803 \\
+\bottomrule\end{tabular}\end{table}
+Selon le F1 au seuil retenu, One-Class SVM arrive en tête avec 65,75\,\% ; il présente également le meilleur rappel (61,73\,\%). En revanche, Score Z a la plus forte précision (74,80\,\%) et la meilleure AP (0,621). Un algorithme plus complexe n'est donc pas automatiquement supérieur selon tous les critères.
+
+\begin{figure}[p]\centering
+\noindent\small Ces courbes comparent la précision et le rappel des quatre détecteurs lorsque le seuil varie sur le test final.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.45\textheight,keepaspectratio]{figures/sujet6_courbes_PR_test.png}
+\caption{Courbes précision--rappel sur le test final et comparaison des Average Precision.}\label{fig:pr}
+\end{figure}
+
+\begin{figure}[p]\centering
+\noindent\small Ces courbes représentent le taux de vrais positifs en fonction du taux de faux positifs pour les quatre détecteurs.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.45\textheight,keepaspectratio]{figures/sujet6_courbes_ROC_test.png}
+\caption{Courbes ROC obtenues sur le test final ; l’analyse principale reste centrée sur les métriques de précision--rappel.}\label{fig:roc}
+\end{figure}
+
+\begin{figure}[p]\centering
+\noindent\small Ces distributions comparent les scores d’anomalie des flux normaux et malveillants du test pour visualiser leurs zones de recouvrement.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.45\textheight,keepaspectratio]{figures/sujet6_test_scores_distributions.png}
+\caption{Distributions des scores d’anomalie sur le test final selon les étiquettes réelles.}\label{fig:scores-test}
+\end{figure}
+
+\section{Matrices de confusion}
+\begin{table}[H]\centering\caption{Décomposition des prédictions sur les 30\,000 flux de test}\label{tab:cm}\begin{tabular}{lrrrr}\toprule Modèle & TN & FP & FN & TP\\\midrule
+Score Z & 22401 & 1187 & 2888 & 3524 \\
+Isolation Forest & 21864 & 1724 & 4590 & 1822 \\
+One-Class SVM & 21919 & 1669 & 2454 & 3958 \\
+DBSCAN & 22153 & 1435 & 5803 & 609 \\
+\bottomrule\end{tabular}\end{table}
+Les faux négatifs sont importants pour la sécurité, car ils correspondent à des attaques non signalées. Les faux positifs mobilisent inutilement les analystes et peuvent provoquer de la fatigue liée aux alertes. Le choix d'un détecteur ne doit pas se limiter à maximiser une seule métrique.
+
+\begin{figure}[p]\centering
+\noindent\small Ces matrices indiquent, pour chaque modèle, les attaques détectées, les attaques manquées et les flux normaux signalés à tort.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.45\textheight,keepaspectratio]{figures/sujet6_matrices_confusion.png}
+\caption{Matrices de confusion des quatre détecteurs, calculées avec les seuils calibrés.}\label{fig:confusions}
+\end{figure}
+
+\section{Charge d'alertes et coût opérationnel}
+Les alertes pour 10\,000 flux sont calculées par $(TP+FP)/N\times 10000$. La fraction d'alertes correspondant à de vraies attaques est numériquement identique à la précision. La latence indiquée a été mesurée dans la session Kaggle et ne constitue pas une garantie de performance en production.
+\begin{table}[H]\centering\small\caption{Charge d'alertes et latence mesurée sur le test}\label{tab:charges}\begin{tabular}{lrrrr}\toprule Modèle & Alertes / 10\,000 & FPR (\%) & Alertes correctes (\%) & ms / flux\\\midrule
+Score Z & 1570,3 & 5,03 & 74,80 & 0,0008 \\
+Isolation Forest & 1182,0 & 7,31 & 51,38 & 0,0077 \\
+One-Class SVM & 1875,7 & 7,08 & 70,34 & 0,0237 \\
+DBSCAN & 681,3 & 6,08 & 29,79 & 0,0200 \\
+\bottomrule\end{tabular}\end{table}
+Score Z apparaît particulièrement rapide dans ce protocole. One-Class SVM produit davantage d'alertes, mais détecte plus d'attaques au seuil retenu. Les volumes ne doivent pas être extrapolés sans tenir compte de la proportion d'attaques du test, ici bien supérieure à celle de la validation de contrôle.
+
+
+\subsection*{Complément : temps d'entraînement et aire sous la courbe précision--rappel}
+Le tableau suivant reprend les mesures complémentaires issues de la même session Kaggle. Le temps du Score Z est mesuré sur le calcul de ses statistiques ; les temps des trois autres méthodes correspondent à l'ajustement de la configuration finalement retenue, hors recherche complète d'hyperparamètres et hors prétraitement. Ces mesures peuvent varier selon les ressources de calcul disponibles.
+
+\begin{table}[H]\centering\small
+\caption{Temps d'entraînement et comparaison AP / PR-AUC sur le test final}
+\label{tab:metriques-complementaires}
+\begin{tabular}{lrrrr}\toprule
+Modèle & Flux train & Temps (s) & AP & PR-AUC \\ \midrule
+Score Z & 367\,064 & 0,1514 & 0,6207 & 0,6002 \\
+Isolation Forest & 80\,000 & 0,5161 & 0,4982 & 0,4980 \\
+One-Class SVM & 12\,000 & 0,3112 & 0,4934 & 0,4933 \\
+DBSCAN & 6\,000 & 0,3731 & 0,5779 & 0,5778 \\
+\bottomrule\end{tabular}
+\end{table}
+
+\begin{figure}[p]\centering
+\noindent\small Ce graphique compare la durée mesurée de l'ajustement des modèles sélectionnés. Il renseigne sur leur coût d'apprentissage dans l'environnement Kaggle, sans inclure l'ensemble du temps consacré à la recherche d'hyperparamètres.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.43\textheight,keepaspectratio]{figures/sujet6_temps_entrainement.png}
+\caption{Comparaison des temps d'entraînement mesurés pour les quatre méthodes.}\label{fig:temps-entrainement}
+\end{figure}
+
+\begin{figure}[p]\centering
+\noindent\small Cette comparaison présente l'Average Precision (AP) et l'aire sous la courbe précision--rappel obtenue par intégration trapézoïdale. Ces deux méthodes de synthèse d'une courbe PR ne sont pas strictement équivalentes, même si leurs valeurs sont proches pour certains détecteurs.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.43\textheight,keepaspectratio]{figures/sujet6_ap_vs_prauc.png}
+\caption{Comparaison de l'Average Precision et de la PR-AUC trapézoïdale sur le test final.}\label{fig:ap-prauc}
+\end{figure}
+
+\section{Analyse par famille d'attaques}
+Le test comporte 6\,168 flux DDoS, 160 PortScan et 84 Bot. Les taux d'alerte ci-dessous représentent le rappel dans les familles malveillantes, et le taux de fausses alertes pour la classe Benign.
+\begin{longtable}{llrrr}\caption{Détection par famille sur le test final}\label{tab:families}\\
+\toprule Modèle & Famille & Flux & Alertes & Taux (\%)\\\midrule\endfirsthead
+\toprule Modèle & Famille & Flux & Alertes & Taux (\%)\\\midrule\endhead
+Score Z & DDoS & 6168 & 3518 & 57,04 \\
+Score Z & PortScan & 160 & 4 & 2,50 \\
+Score Z & Bot & 84 & 2 & 2,38 \\
+Score Z & Benign & 23588 & 1187 & 5,03 \\
+Isolation Forest & DDoS & 6168 & 1800 & 29,18 \\
+Isolation Forest & PortScan & 160 & 21 & 13,12 \\
+Isolation Forest & Bot & 84 & 1 & 1,19 \\
+Isolation Forest & Benign & 23588 & 1724 & 7,31 \\
+One-Class SVM & DDoS & 6168 & 3930 & 63,72 \\
+One-Class SVM & PortScan & 160 & 26 & 16,25 \\
+One-Class SVM & Bot & 84 & 2 & 2,38 \\
+One-Class SVM & Benign & 23588 & 1669 & 7,08 \\
+DBSCAN & DDoS & 6168 & 585 & 9,48 \\
+DBSCAN & PortScan & 160 & 23 & 14,37 \\
+DBSCAN & Bot & 84 & 1 & 1,19 \\
+DBSCAN & Benign & 23588 & 1435 & 6,08 \\
+\bottomrule\end{longtable}
+Pour One-Class SVM, 3\,930 flux DDoS sont signalés sur 6\,168, contre 26 PortScan sur 160 et seulement 2 Bot sur 84. Les métriques globales dépendent donc fortement de la répartition des attaques, dominée ici par les DDoS. Une faible détection des Bot/PortScan est compatible avec des flux individuellement proches du trafic normal, mais l'expérience seule n'établit pas avec certitude la cause de chaque échec.
+
+\begin{figure}[p]\centering
+\noindent\small Cette figure compare les taux de détection des familles DDoS, PortScan et Bot, ainsi que les alertes sur le trafic normal.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.45\textheight,keepaspectratio]{figures/sujet6_familles_comparaison.png}
+\caption{Taux de signalement par famille de trafic sur le test final.}\label{fig:familles}
+\end{figure}
+
+\section{Comparaison complémentaire à taille d'entraînement égale}
+Les trois détecteurs avancés n'avaient pas le même budget d'entraînement lors de l'expérience principale (80\,000, 12\,000 et 6\,000 flux). Une expérience complémentaire utilise 6\,000 flux normaux communs afin de réduire ce facteur de confusion. Elle porte sur la validation de contrôle et ne remplace pas les résultats de test final.
+
+\begin{figure}[p]\centering
+\noindent\small Cette comparaison utilise la même taille d’entraînement pour les trois détecteurs avancés afin de limiter l’effet des différences de volume de données.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.44\textheight,keepaspectratio]{figures/sujet6_taille_egale_graphique.png}
+\caption{Comparaison sur la validation de contrôle avec 6\,000 flux normaux d’entraînement identiques.}\label{fig:egal}
+\end{figure}
+
+\section{Intervalles de confiance par bootstrap}
+Des intervalles empiriques de confiance à 95\,\% ont été estimés sur les observations du test échantillonné. Ils reflètent l'incertitude liée au rééchantillonnage de cet ensemble, et non celle liée à un changement complet de réseau, de campagne d'attaque ou d'époque.
+\begin{table}[H]\centering\caption{Intervalles de confiance bootstrap à 95\,\% pour le F1}\label{tab:bootstrap}\begin{tabular}{lrr}\toprule Modèle & Borne inférieure (\%) & Borne supérieure (\%)\\\midrule
+Score Z & 62,39 & 64,39 \\
+Isolation Forest & 35,42 & 37,69 \\
+One-Class SVM & 64,82 & 66,51 \\
+DBSCAN & 13,38 & 15,38 \\
+\bottomrule\end{tabular}\end{table}
+\section{Accord et désaccord entre détecteurs}
+L'accord des décisions est étudié deux à deux : un accord élevé peut signifier que deux méthodes signalent des observations semblables, mais il n'implique pas que leurs décisions sont correctes. Cette analyse ne suffit donc pas à justifier une fusion automatique des alertes.
+
+\begin{figure}[p]\centering
+\noindent\small Cette matrice mesure la fréquence des décisions identiques entre détecteurs, sans présumer qu’elles sont correctes.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.40\textheight,keepaspectratio]{figures/sujet6_accord_modeles.png}
+\caption{Accord entre les prédictions binaires des différents détecteurs.}\label{fig:accord}
+\end{figure}
+
+\chapter{Robustesse à la contamination}
+\section{Protocole}
+Une expérience indépendante injecte des attaques provenant du mardi dans l'ensemble d'entraînement normal d'Isolation Forest, à des proportions ciblées de 0\,\%, 1\,\% et 5\,\%. L'évaluation associée utilise des données de validation distinctes, et non le test final du vendredi. Les seuils sont recalibrés sur du trafic normal. Cette étude explore la sensibilité de l'algorithme à des observations malveillantes présentes dans les données supposées saines.
+\begin{table}[H]\centering\caption{Effet observé de la contamination sur Isolation Forest}\label{tab:contam}\begin{tabular}{rrrrrr}\toprule Contam. (\%) & Train & Préc. (\%) & Rappel (\%) & F1 (\%) & AP\\\midrule
+0,00 & 30000 & 35,75 & 10,17 & 15,83 & 0,540 \\
+1,00 & 30303 & 52,50 & 19,35 & 28,28 & 0,558 \\
+5,00 & 31579 & 23,58 & 5,15 & 8,45 & 0,529 \\
+\bottomrule\end{tabular}\end{table}
+Contrairement à une dégradation monotone attendue intuitivement, le F1 passe de 15,83\,\% sans contamination à 28,28\,\% pour environ 1\,\%, puis tombe à 8,45\,\% pour environ 5\,\%. Ce résultat est descriptif : il dépend des attaques injectées, de la composition de la validation, de la graine et des configurations. Il serait incorrect de conclure que l'ajout d'attaques améliore généralement un apprentissage non supervisé.
+
+\begin{figure}[p]\centering
+\noindent\small Cette figure illustre l’évolution des performances d’Isolation Forest lorsque la proportion d’attaques injectées à l’entraînement passe de 0 à 1 puis 5 pour cent.\par\medskip
+\includegraphics[width=0.97\textwidth,height=0.43\textheight,keepaspectratio]{figures/sujet6_contamination.png}
+\caption{Variation des performances d’Isolation Forest selon la contamination de l’entraînement.}\label{fig:contamination}
+\end{figure}
+
+\chapter{Discussion critique}
+\section{Interprétation des performances}
+Les résultats montrent des compromis. One-Class SVM détecte davantage d'attaques au seuil choisi mais produit aussi une quantité importante de faux positifs. Score Z reste compétitif malgré sa simplicité. DBSCAN présente une AP de 0,578 mais un très faible F1 au seuil calibré : la qualité du classement et la performance opérationnelle à un seuil donné ne sont pas la même chose. Le score de DBSCAN par distance au point cœur est une adaptation et ne doit pas être présenté comme un classifieur natif de scikit-learn.
+\section{Influence de la prévalence et des familles}
+La validation de contrôle contient seulement 1,20\,\% d'attaques alors que le test final en contient 21,37\,\%. La précision et le F1 peuvent donc changer fortement sans qu'il y ait nécessairement une amélioration intrinsèque du détecteur. Les familles du vendredi sont aussi déséquilibrées : les métriques globales reflètent essentiellement la détection de DDoS. La performance sur Bot et PortScan mérite des analyses dédiées.
+\section{Menaces sur la validité}
+\begin{itemize}
+\item Les comparaisons principales utilisent des tailles d'entraînement différentes ; l'expérience à taille égale atténue mais ne supprime pas toutes les différences de coût ou de réglage.
+\item Les données proviennent d'un benchmark historique, dont les artefacts de collecte peuvent affecter les modèles ; des valeurs numériques atypiques sont visibles dans l'audit.
+\item Le nettoyage retire les doublons exacts sur les variables considérées, sans garantir l'indépendance de toutes les sessions ou sources réseau.
+\item La sélection des hyperparamètres est effectuée sur un échantillon de réglage ; la représentativité d'un autre réseau ne peut être déduite directement du test choisi.
+\item Les intervalles bootstrap mesurent la variabilité sur le test échantillonné, et non l'incertitude entre déploiements réels.
+\item Les scores ne donnent ni une preuve formelle de malveillance ni une attribution automatique à une famille d'attaque.
+\end{itemize}
+\section{Perspectives}
+Les pistes utiles sont une calibration sensible au coût réel des faux positifs, une validation sur plusieurs jours et jeux de données, une détection contextualisée par adresse ou fenêtre temporelle, l'analyse des observations proches de la frontière, et un banc d'essai de dérive sur des données récentes. Ces pistes constituent des travaux futurs et ne sont pas présentées comme réalisées.
+\chapter{Conclusion générale}
+Nous avons mis en œuvre une chaîne complète de détection de nouveautés basée sur des flux réseau : acquisition et nettoyage de CIC-IDS2017, construction d'ensembles séparés, apprentissage normal, seuils calibrés sans étiquettes du test, sélection des configurations sur validation, comparaison de quatre méthodes, étude par famille, évaluation des charges d'alertes et test de contamination.
+
+Sur le test final de 30\,000 flux, One-Class SVM obtient le F1 le plus élevé (65,75\,\%), tandis que la baseline Score Z obtient la meilleure AP (0,621). Les performances demeurent limitées pour certaines familles, et une performance globale ne garantit pas un fonctionnement satisfaisant dans un SOC réel. Le choix d'un modèle doit prendre en compte le rappel, les faux positifs, la latence, la stabilité et la capacité à généraliser à d'autres distributions.
+\appendix
+\chapter{Reproductibilité et instructions Kaggle}
+\section{Environnement et provenance}
+Le notebook original est inclus dans le dossier \texttt{notebook/} de l'archive de remise ; les sorties CSV, JSON et PNG sont archivées séparément. Le dataset brut n'est pas distribué : il est disponible à l'adresse \url{https://www.kaggle.com/datasets/dhoogla/cicids2017}. Son montage utilisé lors de l'exécution est \texttt{/kaggle/input/datasets/dhoogla/cicids2017}.
+
+\begin{itemize}
+\item Python : 3.13.16 ; NumPy : 2.1.3 ; Pandas : 2.3.3 ; scikit-learn : 1.6.1.
+\item Graine pseudo-aléatoire : \texttt{SEED=42}.
+\item Exécuter les cellules du notebook dans l'ordre après ajout du dataset dans \emph{Input}.
+\item Les métadonnées, paramètres et effectifs sont détaillés dans \texttt{metadata/}.
+\item Les graphiques, tableaux et résultats mentionnés dans le rapport se retrouvent dans \texttt{figures/} et \texttt{resultats/}.
+\end{itemize}
+\section{Extraits représentatifs du code}
+\begin{lstlisting}
+SEED = 42
+NORMAL_QUANTILE = 0.99
+threshold = float(np.quantile(normal_calibration_scores,
+                              NORMAL_QUANTILE))
+alert = (new_scores > threshold).astype(int)
+\end{lstlisting}
+Ce bloc illustre le principe du seuil normalisé par quantile. Les noms \texttt{normal\_calibration\_scores} et \texttt{new\_scores} sont explicatifs ; le code opérationnel complet se trouve dans le notebook joint.
+\begin{lstlisting}
+core_points = Z_db[model_db.core_sample_indices_]
+core_nn = NearestNeighbors(n_neighbors=1).fit(core_points)
+score_new = core_nn.kneighbors(Z_test,
+                              return_distance=True)[0].ravel()
+\end{lstlisting}
+Cette seconde portion correspond au mécanisme de score permettant d'appliquer le modèle DBSCAN à de nouveaux flux.
+\chapter{Inventaire des figures et tableaux exportés}
+Les 16 figures incluses dans l'archive sont toutes reproduites dans le corps du rapport. Les 16 tableaux CSV permettent de retrouver les valeurs détaillées des métriques, erreurs, seuils, recherches de paramètres, intervalles bootstrap et analyses par famille. Le document \texttt{README\_OVERLEAF.txt} indique comment importer le ZIP dans Overleaf et compiler \texttt{main.tex} avec pdfLaTeX.
+\begin{thebibliography}{9}
+\bibitem{cic} Canadian Institute for Cybersecurity, \emph{CIC-IDS2017 dataset}, Université du Nouveau-Brunswick, présentation générale du corpus : \url{https://www.unb.ca/cic/datasets/ids-2017.html}.
+\bibitem{kaggle} dhoogla, \emph{CIC-IDS2017 (version Parquet no-metadata)}, Kaggle Dataset : \url{https://www.kaggle.com/datasets/dhoogla/cicids2017}.
+\bibitem{sklearn} scikit-learn developers, \emph{User Guide}, documentation des algorithmes IsolationForest, OneClassSVM, DBSCAN, et des métriques : \url{https://scikit-learn.org/stable/user_guide.html}.
+\bibitem{spec} TEK-UP, \emph{Cahiers des charges : projets de machine learning pour la cyber-sécurité}, cahier des charges 6 : Détection d'anomalies sans étiquettes, document pédagogique fourni pour le projet.
+\end{thebibliography}
+\end{document}
