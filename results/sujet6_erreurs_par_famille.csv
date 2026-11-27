@@ -1,0 +1,17 @@
+modele,famille,TN,FP,FN,TP
+Score Z,Benign,22401,1187,0,0
+Score Z,Bot,0,0,82,2
+Score Z,DDoS,0,0,2650,3518
+Score Z,PortScan,0,0,156,4
+Isolation Forest,Benign,21864,1724,0,0
+Isolation Forest,Bot,0,0,83,1
+Isolation Forest,DDoS,0,0,4368,1800
+Isolation Forest,PortScan,0,0,139,21
+One-Class SVM,Benign,21919,1669,0,0
+One-Class SVM,Bot,0,0,82,2
+One-Class SVM,DDoS,0,0,2238,3930
+One-Class SVM,PortScan,0,0,134,26
+DBSCAN,Benign,22153,1435,0,0
+DBSCAN,Bot,0,0,83,1
+DBSCAN,DDoS,0,0,5583,585
+DBSCAN,PortScan,0,0,137,23
